@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # language: Python 3
-# file: premium_bomber.py
+# file: bot.py
 # Requirements: pip install python-telegram-bot aiohttp curl_cffi python-dotenv
 
 import os
@@ -22,6 +22,7 @@ load_dotenv()
 
 import aiohttp
 from curl_cffi import requests as curl_requests
+import telegram
 from telegram import Update, Bot, InlineKeyboardButton, InlineKeyboardMarkup
 from telegram.ext import (
     Application, CommandHandler, MessageHandler, CallbackQueryHandler, ContextTypes, filters,
@@ -503,8 +504,27 @@ async def status_updater(uid, msg_id, s, bot):
             pass
 
 
+# ================== ERROR HANDLER ==================
+async def on_error(update: object, ctx: ContextTypes.DEFAULT_TYPE):
+    if isinstance(ctx.error, telegram.error.Conflict):
+        logger.warning("⚠️ getUpdates Conflict — another instance is polling same token. Retrying in 10s...")
+        await asyncio.sleep(10)
+        return
+    if isinstance(ctx.error, telegram.error.RetryAfter):
+        logger.warning(f"⏳ Flood control: retrying after {ctx.error.retry_after}s")
+        await asyncio.sleep(ctx.error.retry_after)
+        return
+    if isinstance(ctx.error, telegram.error.NetworkError):
+        logger.warning(f"🌐 Network error: {ctx.error}. Retrying in 5s...")
+        await asyncio.sleep(5)
+        return
+    logger.exception("❌ Unhandled exception:", exc_info=ctx.error)
+
+
 # ================== HANDLERS ==================
 async def start_cmd(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
+    if not update.effective_user:
+        return
     uid = update.effective_user.id
     if not await is_member(ctx.bot, uid):
         await update.message.reply_text(
@@ -533,6 +553,8 @@ async def start_cmd(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
 
 async def button_handler(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
     query = update.callback_query
+    if not query or not query.from_user:
+        return
     uid = query.from_user.id
 
     if query.data == "verify_join":
@@ -629,6 +651,8 @@ async def button_handler(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
 
 
 async def text_handler(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
+    if not update.effective_user:
+        return
     uid = update.effective_user.id
 
     if not await is_member(ctx.bot, uid):
@@ -795,24 +819,62 @@ async def _post_shutdown(app: Application):
     logger.info("✅ Cleanup complete.")
 
 
+# ================== DUMMY HEALTH SERVER ==================
+async def start_health_server():
+    """Render free tier ko alive rakhne ke liye dummy HTTP server."""
+    from aiohttp import web
+
+    async def health(request):
+        return web.Response(text="ok")
+
+    app = web.Application()
+    app.router.add_get("/", health)
+    app.router.add_get("/health", health)
+
+    runner = web.AppRunner(app)
+    await runner.setup()
+    port = int(os.environ.get("PORT", 8080))
+    site = web.TCPSite(runner, "0.0.0.0", port)
+    await site.start()
+    logger.info(f"🌐 Health server listening on port {port}")
+
+
 # ================== MAIN ==================
 def main():
     if not BOT_TOKEN:
         sys.exit("❌ BOT_TOKEN missing from .env file")
 
-    app = (
-        Application.builder()
-        .token(BOT_TOKEN)
-        .post_init(_post_init)
-        .post_shutdown(_post_shutdown)
-        .build()
-    )
+    async def _run():
+        await start_health_server()
 
-    app.add_handler(CommandHandler("start", start_cmd))
-    app.add_handler(CallbackQueryHandler(button_handler))
-    app.add_handler(MessageHandler(filters.TEXT & ~filters.COMMAND, text_handler))
+        app = (
+            Application.builder()
+            .token(BOT_TOKEN)
+            .post_init(_post_init)
+            .post_shutdown(_post_shutdown)
+            .build()
+        )
 
-    app.run_polling(allowed_updates=Update.ALL_TYPES)
+        app.add_handler(CommandHandler("start", start_cmd))
+        app.add_handler(CallbackQueryHandler(button_handler))
+        app.add_handler(MessageHandler(filters.TEXT & ~filters.COMMAND, text_handler))
+        app.add_error_handler(on_error)
+
+        await app.initialize()
+        await app.start()
+        await app.updater.start_polling(
+            allowed_updates=Update.ALL_TYPES,
+            drop_pending_updates=True,
+            poll_interval=1.0,
+            timeout=30,
+        )
+        logger.info("✅ Bot polling started")
+        await asyncio.Event().wait()
+
+    try:
+        asyncio.run(_run())
+    except (KeyboardInterrupt, SystemExit):
+        logger.info("🛑 Shutdown requested")
 
 
 if __name__ == "__main__":
